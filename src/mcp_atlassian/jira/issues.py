@@ -1,5 +1,6 @@
 """Module for Jira issue operations."""
 
+import json
 import logging
 from collections import defaultdict
 from typing import Any
@@ -1378,6 +1379,7 @@ class IssuesMixin(
                 description = issue_data.pop("description", "")
                 assignee = issue_data.pop("assignee", None)
                 components = issue_data.pop("components", None)
+                parent = issue_data.pop("parent", None)  # Extract parent for subtasks
 
                 # Validate required fields
                 if not all([project_key, summary, issue_type]):
@@ -1418,6 +1420,16 @@ class IssuesMixin(
                                 {"name": comp_name} for comp_name in valid_components
                             ]
 
+                # Prepare parent field if this is a subtask or parent is explicitly provided
+                # Create a temporary kwargs dict for _prepare_parent_fields
+                parent_kwargs = {}
+                if parent:
+                    parent_kwargs["parent"] = parent
+                if issue_type.lower() == "subtask" or issue_type.lower() == "sub-task":
+                    self._prepare_parent_fields(fields, parent_kwargs)
+                elif parent_kwargs:
+                    self._prepare_parent_fields(fields, parent_kwargs)
+
                 # Add any remaining custom fields
                 self._process_additional_fields(fields, issue_data)
 
@@ -1428,6 +1440,10 @@ class IssuesMixin(
                     )
                     continue
 
+                # Debug logging for subtasks
+                if issue_type.lower() == "subtask" or issue_type.lower() == "sub-task":
+                    logger.debug(f"Prepared subtask fields: {json.dumps(fields, indent=2)}")
+                
                 # Add to bulk creation list
                 issue_updates.append({"fields": fields})
 
@@ -1440,6 +1456,8 @@ class IssuesMixin(
             return []
 
         try:
+            # Debug logging for bulk creation
+            logger.debug(f"Calling Jira bulk create with {len(issue_updates)} issues")
             # Call Jira's bulk create endpoint
             response = self.jira.create_issues(issue_updates)
             if not isinstance(response, dict):
@@ -1481,8 +1499,29 @@ class IssuesMixin(
 
             return created_issues
 
+        except HTTPError as http_err:
+            # Extract error details from HTTP response
+            error_msg = str(http_err)
+            status_code = None
+            response_text = ""
+            
+            if http_err.response is not None:
+                try:
+                    status_code = http_err.response.status_code
+                    response_text = http_err.response.text[:1000] if http_err.response.text else "(empty response)"
+                    error_msg = f"HTTP {status_code}: {response_text}"
+                    logger.error(f"Error in bulk issue creation: {error_msg}")
+                    logger.error(f"Request URL: {http_err.response.url if hasattr(http_err.response, 'url') else 'unknown'}")
+                except Exception as e:
+                    error_msg = f"HTTP {status_code or 'unknown'}: {str(http_err)} (failed to extract response: {e})"
+                    logger.error(f"Error in bulk issue creation: {error_msg}")
+            else:
+                error_msg = f"HTTPError without response: {str(http_err)}"
+                logger.error(f"Error in bulk issue creation: {error_msg}")
+            
+            raise ValueError(f"Failed to create issues: {error_msg}") from http_err
         except Exception as e:
-            logger.error(f"Error in bulk issue creation: {str(e)}")
+            logger.error(f"Error in bulk issue creation: {str(e)}", exc_info=True)
             raise
 
     def batch_get_changelogs(

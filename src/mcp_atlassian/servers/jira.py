@@ -769,6 +769,94 @@ async def create_issue(
 
 @jira_mcp.tool(
     tags={"jira", "write"},
+    annotations={"title": "Create Subtask", "destructiveHint": True},
+)
+@check_write_access
+async def create_subtask(
+    ctx: Context,
+    project_key: Annotated[
+        str,
+        Field(
+            description=(
+                "The JIRA project key (e.g. 'PROJ', 'DEV', 'SUPPORT'). "
+                "This is the prefix of issue keys in your project."
+            )
+        ),
+    ],
+    parent_key: Annotated[
+        str,
+        Field(
+            description="The key of the parent issue (e.g., 'PROJ-123'). The subtask will be linked to this parent."
+        ),
+    ],
+    summary: Annotated[str, Field(description="Summary/title of the subtask")],
+    description: Annotated[
+        str | None, Field(description="(Optional) Issue description")
+    ] = None,
+    assignee: Annotated[
+        str | None,
+        Field(
+            description="(Optional) Assignee's user identifier (string): Email, display name, or account ID"
+        ),
+    ] = None,
+    components: Annotated[
+        str | None,
+        Field(
+            description="(Optional) Comma-separated list of component names to assign (e.g., 'Frontend,API')"
+        ),
+    ] = None,
+) -> str:
+    """Create a new Jira subtask linked to a parent issue.
+
+    This tool creates subtasks reliably by using the existing jira.create_issue method
+    with the parent field explicitly set, avoiding union type serialization issues.
+
+    Args:
+        ctx: The FastMCP context.
+        project_key: The JIRA project key.
+        parent_key: The key of the parent issue (e.g., 'PROJ-123').
+        summary: Summary/title of the subtask.
+        description: (Optional) Issue description.
+        assignee: (Optional) Assignee's user identifier.
+        components: (Optional) Comma-separated list of component names.
+
+    Returns:
+        JSON string representing the created subtask object.
+
+    Raises:
+        ValueError: If in read-only mode, Jira client is unavailable, or creation fails.
+    """
+    jira = await get_jira_fetcher(ctx)
+    
+    # Parse components from comma-separated string to list
+    components_list = None
+    if components and isinstance(components, str):
+        components_list = [
+            comp.strip() for comp in components.split(",") if comp.strip()
+        ]
+    
+    # Use the existing create_issue method with parent explicitly in kwargs
+    # This avoids union type issues with additional_fields parameter
+    issue = jira.create_issue(
+        project_key=project_key,
+        summary=summary,
+        issue_type="Subtask",  # Explicitly set to Subtask
+        description=description or "",
+        assignee=assignee,
+        components=components_list,
+        parent=parent_key,  # Pass parent directly as a kwarg
+    )
+    
+    result = issue.to_simplified_dict()
+    return json.dumps(
+        {"message": "Subtask created successfully", "issue": result},
+        indent=2,
+        ensure_ascii=False,
+    )
+
+
+@jira_mcp.tool(
+    tags={"jira", "write"},
     annotations={"title": "Batch Create Issues", "destructiveHint": True},
 )
 @check_write_access
@@ -819,13 +907,36 @@ async def batch_create_issues(
         issues_list = json.loads(issues)
         if not isinstance(issues_list, list):
             raise ValueError("Input 'issues' must be a JSON array string.")
-    except json.JSONDecodeError:
-        raise ValueError("Invalid JSON in issues")
+    except json.JSONDecodeError as e:
+        logger.error(f"Failed to parse JSON in issues parameter: {e}")
+        logger.debug(f"Received issues parameter (first 200 chars): {str(issues)[:200]}")
+        raise ValueError(f"Invalid JSON in issues: {e}") from e
     except Exception as e:
         raise ValueError(f"Invalid input for issues: {e}") from e
 
     # Create issues in batch
-    created_issues = jira.batch_create_issues(issues_list, validate_only=validate_only)
+    try:
+        created_issues = jira.batch_create_issues(issues_list, validate_only=validate_only)
+    except ValueError as e:
+        # Re-raise ValueError with full message
+        logger.error(f"ValueError in batch_create_issues: {str(e)}")
+        raise
+    except HTTPError as http_err:
+        # Extract and log HTTP error details
+        error_msg = str(http_err)
+        if http_err.response is not None:
+            try:
+                status_code = http_err.response.status_code
+                response_text = http_err.response.text[:1000] if http_err.response.text else "(empty)"
+                error_msg = f"HTTP {status_code}: {response_text}"
+                logger.error(f"HTTPError in batch_create_issues: {error_msg}")
+            except Exception:
+                error_msg = f"HTTP {http_err.response.status_code}: {str(http_err)}"
+                logger.error(f"HTTPError in batch_create_issues: {error_msg}")
+        raise ValueError(f"Failed to create issues: {error_msg}") from http_err
+    except Exception as e:
+        logger.error(f"Unexpected error in batch_create_issues: {str(e)}", exc_info=True)
+        raise ValueError(f"Failed to create issues: {str(e)}") from e
 
     message = (
         "Issues validated successfully"
