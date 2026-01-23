@@ -1037,8 +1037,16 @@ async def update_issue(
         dict[str, Any],
         Field(
             description=(
-                "Dictionary of fields to update. For 'assignee', provide a string identifier (email, name, or accountId). "
-                "Example: `{'assignee': 'user@example.com', 'summary': 'New Summary'}`"
+                "Dictionary of fields to update. Common fields include:\n"
+                "- 'summary': Update issue title/summary\n"
+                "- 'description': Update issue description (Markdown supported, auto-converted to Jira format)\n"
+                "- 'assignee': String identifier (email, name, or accountId)\n"
+                "- 'priority': Priority name like 'High', 'Medium', 'Low'\n"
+                "- 'labels': List of label strings\n"
+                "Examples:\n"
+                "- `{'description': 'Updated description with **markdown**'}`\n"
+                "- `{'assignee': 'user@example.com', 'summary': 'New Summary'}`\n"
+                "- `{'priority': 'High', 'labels': ['urgent', 'frontend']}`"
             )
         ),
     ],
@@ -1060,13 +1068,17 @@ async def update_issue(
         ),
     ] = None,
 ) -> str:
-    """Update an existing Jira issue including changing status, adding Epic links, updating fields, etc.
+    """Update an existing Jira issue including description, summary, assignee, status, etc.
+
+    This tool can update any field in a Jira issue. Description updates support Markdown
+    format and are automatically converted to Jira's format.
 
     Args:
         ctx: The FastMCP context.
         issue_key: Jira issue key.
-        fields: Dictionary of fields to update.
-        additional_fields: Optional dictionary of additional fields.
+        fields: Dictionary of fields to update. Most common updates like description, 
+               summary, assignee, priority, labels can be done here.
+        additional_fields: Optional dictionary for custom fields or complex updates.
         attachments: Optional JSON array string or comma-separated list of file paths.
 
     Returns:
@@ -1127,6 +1139,61 @@ async def update_issue(
     except Exception as e:
         logger.error(f"Error updating issue {issue_key}: {str(e)}", exc_info=True)
         raise ValueError(f"Failed to update issue {issue_key}: {str(e)}")
+
+
+@jira_mcp.tool(
+    tags={"jira", "write"},
+    annotations={"title": "Update Description", "destructiveHint": True},
+)
+@check_write_access
+async def update_description(
+    ctx: Context,
+    issue_key: Annotated[str, Field(description="Jira issue key (e.g., 'PROJ-123')")],
+    description: Annotated[
+        str,
+        Field(
+            description=(
+                "New description for the issue in Markdown format. "
+                "Supports all standard Markdown features including headers, lists, "
+                "code blocks, links, and formatting. Will be automatically "
+                "converted to Jira's format."
+            )
+        ),
+    ],
+) -> str:
+    """Update the description of a Jira issue with Markdown support.
+
+    This is a convenient tool specifically for updating issue descriptions.
+    The description supports full Markdown syntax and is automatically
+    converted to Jira's document format.
+
+    Args:
+        ctx: The FastMCP context.
+        issue_key: Jira issue key.
+        description: New description in Markdown format.
+
+    Returns:
+        JSON string representing the updated issue object.
+
+    Raises:
+        ValueError: If in read-only mode or Jira client unavailable.
+    """
+    jira = await get_jira_fetcher(ctx)
+    
+    # Use the existing update_issue functionality with just description
+    fields = {"description": description}
+    
+    try:
+        issue = jira.update_issue(issue_key=issue_key, **fields)
+        result = issue.to_simplified_dict()
+        return json.dumps(
+            {"message": "Issue description updated successfully", "issue": result},
+            indent=2,
+            ensure_ascii=False,
+        )
+    except Exception as e:
+        logger.error(f"Error updating description for issue {issue_key}: {str(e)}", exc_info=True)
+        raise ValueError(f"Failed to update description for issue {issue_key}: {str(e)}")
 
 
 @jira_mcp.tool(
@@ -1840,6 +1907,537 @@ async def create_version(
         return json.dumps(
             {"success": False, "error": str(e)}, indent=2, ensure_ascii=False
         )
+
+
+@jira_mcp.tool(
+    tags={"jira", "write"},
+    annotations={"title": "Update Summary", "destructiveHint": True},
+)
+@check_write_access
+async def update_summary(
+    ctx: Context,
+    issue_key: Annotated[str, Field(description="Jira issue key (e.g., 'PROJ-123')")],
+    summary: Annotated[str, Field(description="New summary/title for the issue")],
+) -> str:
+    """Update the summary/title of a Jira issue.
+
+    Args:
+        ctx: The FastMCP context.
+        issue_key: Jira issue key.
+        summary: New summary/title for the issue.
+
+    Returns:
+        JSON string representing the updated issue object.
+    """
+    jira = await get_jira_fetcher(ctx)
+    
+    try:
+        issue = jira.update_issue(issue_key=issue_key, summary=summary)
+        result = issue.to_simplified_dict()
+        return json.dumps(
+            {"message": "Issue summary updated successfully", "issue": result},
+            indent=2,
+            ensure_ascii=False,
+        )
+    except Exception as e:
+        logger.error(f"Error updating summary for issue {issue_key}: {str(e)}", exc_info=True)
+        raise ValueError(f"Failed to update summary for issue {issue_key}: {str(e)}")
+
+
+@jira_mcp.tool(
+    tags={"jira", "write"},
+    annotations={"title": "Update Priority", "destructiveHint": True},
+)
+@check_write_access
+async def update_priority(
+    ctx: Context,
+    issue_key: Annotated[str, Field(description="Jira issue key (e.g., 'PROJ-123')")],
+    priority: Annotated[
+        str,
+        Field(
+            description="Priority name (e.g., 'Highest', 'High', 'Medium', 'Low', 'Lowest'). Use the exact name as configured in your Jira instance."
+        ),
+    ],
+) -> str:
+    """Update the priority of a Jira issue.
+
+    Args:
+        ctx: The FastMCP context.
+        issue_key: Jira issue key.
+        priority: Priority name.
+
+    Returns:
+        JSON string representing the updated issue object.
+    """
+    jira = await get_jira_fetcher(ctx)
+    
+    try:
+        issue = jira.update_issue(issue_key=issue_key, priority={"name": priority})
+        result = issue.to_simplified_dict()
+        return json.dumps(
+            {"message": "Issue priority updated successfully", "issue": result},
+            indent=2,
+            ensure_ascii=False,
+        )
+    except Exception as e:
+        logger.error(f"Error updating priority for issue {issue_key}: {str(e)}", exc_info=True)
+        raise ValueError(f"Failed to update priority for issue {issue_key}: {str(e)}")
+
+
+@jira_mcp.tool(
+    tags={"jira", "write"},
+    annotations={"title": "Update Labels", "destructiveHint": True},
+)
+@check_write_access
+async def update_labels(
+    ctx: Context,
+    issue_key: Annotated[str, Field(description="Jira issue key (e.g., 'PROJ-123')")],
+    labels: Annotated[
+        list[str],
+        Field(
+            description="List of labels to set on the issue. This replaces all existing labels. Use empty list to remove all labels."
+        ),
+    ],
+    mode: Annotated[
+        str,
+        Field(
+            description="Update mode: 'replace' (default) replaces all labels, 'add' adds to existing labels, 'remove' removes specified labels",
+            default="replace",
+        ),
+    ] = "replace",
+) -> str:
+    """Update labels on a Jira issue.
+
+    Args:
+        ctx: The FastMCP context.
+        issue_key: Jira issue key.
+        labels: List of label strings.
+        mode: How to update labels ('replace', 'add', 'remove').
+
+    Returns:
+        JSON string representing the updated issue object.
+    """
+    jira = await get_jira_fetcher(ctx)
+    
+    try:
+        if mode == "replace":
+            # Replace all labels
+            issue = jira.update_issue(issue_key=issue_key, labels=labels)
+        else:
+            # For add/remove, we need to get current labels first
+            current_issue = jira.get_issue(issue_key, fields="labels")
+            current_labels = set(current_issue.labels or [])
+            
+            if mode == "add":
+                new_labels = list(current_labels.union(set(labels)))
+            elif mode == "remove":
+                new_labels = list(current_labels.difference(set(labels)))
+            else:
+                raise ValueError(f"Invalid mode: {mode}. Must be 'replace', 'add', or 'remove'")
+                
+            issue = jira.update_issue(issue_key=issue_key, labels=new_labels)
+        
+        result = issue.to_simplified_dict()
+        return json.dumps(
+            {"message": f"Issue labels updated successfully (mode: {mode})", "issue": result},
+            indent=2,
+            ensure_ascii=False,
+        )
+    except Exception as e:
+        logger.error(f"Error updating labels for issue {issue_key}: {str(e)}", exc_info=True)
+        raise ValueError(f"Failed to update labels for issue {issue_key}: {str(e)}")
+
+
+@jira_mcp.tool(
+    tags={"jira", "write"},
+    annotations={"title": "Update Assignee", "destructiveHint": True},
+)
+@check_write_access
+async def update_assignee(
+    ctx: Context,
+    issue_key: Annotated[str, Field(description="Jira issue key (e.g., 'PROJ-123')")],
+    assignee: Annotated[
+        str | None,
+        Field(
+            description="Assignee identifier (email, username, or account ID). Use null/empty to unassign the issue."
+        ),
+    ],
+) -> str:
+    """Update the assignee of a Jira issue.
+
+    Args:
+        ctx: The FastMCP context.
+        issue_key: Jira issue key.
+        assignee: New assignee identifier, or None to unassign.
+
+    Returns:
+        JSON string representing the updated issue object.
+    """
+    jira = await get_jira_fetcher(ctx)
+    
+    try:
+        issue = jira.update_issue(issue_key=issue_key, assignee=assignee)
+        result = issue.to_simplified_dict()
+        
+        action = "unassigned" if not assignee else f"assigned to {assignee}"
+        return json.dumps(
+            {"message": f"Issue {action} successfully", "issue": result},
+            indent=2,
+            ensure_ascii=False,
+        )
+    except Exception as e:
+        logger.error(f"Error updating assignee for issue {issue_key}: {str(e)}", exc_info=True)
+        raise ValueError(f"Failed to update assignee for issue {issue_key}: {str(e)}")
+
+
+@jira_mcp.tool(
+    tags={"jira", "read"},
+    annotations={"title": "Get Issue Comments", "readOnlyHint": True},
+)
+async def get_issue_comments(
+    ctx: Context,
+    issue_key: Annotated[str, Field(description="Jira issue key (e.g., 'PROJ-123')")],
+    limit: Annotated[
+        int,
+        Field(
+            description="Maximum number of comments to retrieve. Use 0 for all comments.",
+            default=50,
+            ge=0,
+        ),
+    ] = 50,
+    order: Annotated[
+        str,
+        Field(
+            description="Comment ordering: 'asc' for oldest first (default), 'desc' for newest first",
+            default="asc",
+        ),
+    ] = "asc",
+) -> str:
+    """Get comments for a specific Jira issue with ordering options.
+
+    Args:
+        ctx: The FastMCP context.
+        issue_key: Jira issue key.
+        limit: Maximum number of comments (0 for all).
+        order: Comment ordering ('asc' for oldest first, 'desc' for newest first).
+
+    Returns:
+        JSON string representing the comments.
+    """
+    jira = await get_jira_fetcher(ctx)
+    
+    try:
+        # Get issue with comments
+        comment_limit_param = None if limit == 0 else limit
+        issue = jira.get_issue(
+            issue_key=issue_key,
+            fields="comment",
+            comment_limit=comment_limit_param
+        )
+        
+        comments = []
+        if hasattr(issue, 'comments') and issue.comments:
+            comments = [comment.to_simplified_dict() for comment in issue.comments]
+            
+            # Apply ordering - Jira returns comments in ascending order by default
+            if order == "desc":
+                comments.reverse()
+        
+        result = {
+            "issue_key": issue_key,
+            "total_comments": len(comments),
+            "order": order,
+            "comments": comments
+        }
+        
+        return json.dumps(result, indent=2, ensure_ascii=False)
+    except Exception as e:
+        logger.error(f"Error getting comments for issue {issue_key}: {str(e)}", exc_info=True)
+        raise ValueError(f"Failed to get comments for issue {issue_key}: {str(e)}")
+
+
+@jira_mcp.tool(
+    tags={"jira", "read"},
+    annotations={"title": "Get Latest Comments", "readOnlyHint": True},
+)
+async def get_latest_comments(
+    ctx: Context,
+    issue_key: Annotated[str, Field(description="Jira issue key (e.g., 'PROJ-123')")],
+    count: Annotated[
+        int,
+        Field(
+            description="Number of latest comments to retrieve (1-10)",
+            default=2,
+            ge=1,
+            le=10,
+        ),
+    ] = 2,
+) -> str:
+    """Get the latest N comments from a Jira issue for design review and context reduction.
+
+    This tool is specifically designed for reducing context bloat when reviewing
+    design and code review findings by fetching only the most recent comments.
+
+    Args:
+        ctx: The FastMCP context.
+        issue_key: Jira issue key.
+        count: Number of latest comments to retrieve (1-10).
+
+    Returns:
+        JSON string representing the latest comments with full metadata.
+    """
+    jira = await get_jira_fetcher(ctx)
+    
+    try:
+        # Get all comments first (we need to fetch all to get the latest ones)
+        issue = jira.get_issue(
+            issue_key=issue_key,
+            fields="comment",
+            comment_limit=None  # Get all comments
+        )
+        
+        all_comments = []
+        if hasattr(issue, 'comments') and issue.comments:
+            all_comments = [comment.to_simplified_dict() for comment in issue.comments]
+        
+        # Get the latest N comments (reverse to get newest first, then take count)
+        latest_comments = all_comments[-count:] if all_comments else []
+        latest_comments.reverse()  # Show newest first
+        
+        result = {
+            "issue_key": issue_key,
+            "total_comments_in_issue": len(all_comments),
+            "latest_count_requested": count,
+            "latest_count_returned": len(latest_comments),
+            "comments": latest_comments
+        }
+        
+        return json.dumps(result, indent=2, ensure_ascii=False)
+    except Exception as e:
+        logger.error(f"Error getting latest comments for issue {issue_key}: {str(e)}", exc_info=True)
+        raise ValueError(f"Failed to get latest comments for issue {issue_key}: {str(e)}")
+
+
+@jira_mcp.tool(
+    tags={"jira", "read"},
+    annotations={"title": "Get Single Comment", "readOnlyHint": True},
+)
+async def get_single_comment(
+    ctx: Context,
+    issue_key: Annotated[str, Field(description="Jira issue key (e.g., 'PROJ-123')")],
+    comment_id: Annotated[str, Field(description="Comment ID to retrieve")],
+) -> str:
+    """Get a specific comment by ID from a Jira issue.
+
+    Args:
+        ctx: The FastMCP context.
+        issue_key: Jira issue key.
+        comment_id: The specific comment ID to retrieve.
+
+    Returns:
+        JSON string representing the specific comment.
+    """
+    jira = await get_jira_fetcher(ctx)
+    
+    try:
+        # Get all comments and find the specific one
+        issue = jira.get_issue(
+            issue_key=issue_key,
+            fields="comment",
+            comment_limit=None
+        )
+        
+        target_comment = None
+        if hasattr(issue, 'comments') and issue.comments:
+            for comment in issue.comments:
+                if comment.id == comment_id:
+                    target_comment = comment.to_simplified_dict()
+                    break
+        
+        if not target_comment:
+            raise ValueError(f"Comment with ID '{comment_id}' not found in issue {issue_key}")
+        
+        result = {
+            "issue_key": issue_key,
+            "comment_id": comment_id,
+            "comment": target_comment
+        }
+        
+        return json.dumps(result, indent=2, ensure_ascii=False)
+    except Exception as e:
+        logger.error(f"Error getting comment {comment_id} for issue {issue_key}: {str(e)}", exc_info=True)
+        raise ValueError(f"Failed to get comment {comment_id} for issue {issue_key}: {str(e)}")
+
+
+@jira_mcp.tool(
+    tags={"jira", "read"},
+    annotations={"title": "Get Comments By Date Range", "readOnlyHint": True},
+)
+async def get_comments_by_date_range(
+    ctx: Context,
+    issue_key: Annotated[str, Field(description="Jira issue key (e.g., 'PROJ-123')")],
+    start_date: Annotated[
+        str | None,
+        Field(
+            description="Start date in ISO format (e.g., '2024-01-01' or '2024-01-01T10:00:00Z'). Use null for no start limit.",
+            default=None,
+        ),
+    ] = None,
+    end_date: Annotated[
+        str | None,
+        Field(
+            description="End date in ISO format (e.g., '2024-12-31' or '2024-12-31T23:59:59Z'). Use null for no end limit.",
+            default=None,
+        ),
+    ] = None,
+) -> str:
+    """Get comments from a Jira issue within a specific date range.
+
+    Useful for reviewing comments from a particular time period, such as 
+    recent design reviews or specific development phases.
+
+    Args:
+        ctx: The FastMCP context.
+        issue_key: Jira issue key.
+        start_date: Start date (inclusive). None for no start limit.
+        end_date: End date (inclusive). None for no end limit.
+
+    Returns:
+        JSON string representing comments within the date range.
+    """
+    jira = await get_jira_fetcher(ctx)
+    
+    try:
+        from datetime import datetime
+        
+        # Parse dates if provided
+        start_datetime = None
+        end_datetime = None
+        
+        if start_date:
+            try:
+                # Handle both date and datetime formats
+                if 'T' in start_date:
+                    start_datetime = datetime.fromisoformat(start_date.replace('Z', '+00:00'))
+                else:
+                    start_datetime = datetime.fromisoformat(f"{start_date}T00:00:00+00:00")
+            except ValueError as e:
+                raise ValueError(f"Invalid start_date format: {start_date}. Use ISO format like '2024-01-01' or '2024-01-01T10:00:00Z'") from e
+        
+        if end_date:
+            try:
+                if 'T' in end_date:
+                    end_datetime = datetime.fromisoformat(end_date.replace('Z', '+00:00'))
+                else:
+                    end_datetime = datetime.fromisoformat(f"{end_date}T23:59:59+00:00")
+            except ValueError as e:
+                raise ValueError(f"Invalid end_date format: {end_date}. Use ISO format like '2024-12-31' or '2024-12-31T23:59:59Z'") from e
+        
+        # Get all comments
+        issue = jira.get_issue(
+            issue_key=issue_key,
+            fields="comment",
+            comment_limit=None
+        )
+        
+        filtered_comments = []
+        total_comments = 0
+        
+        if hasattr(issue, 'comments') and issue.comments:
+            total_comments = len(issue.comments)
+            
+            for comment in issue.comments:
+                # Parse comment creation date
+                try:
+                    comment_date = datetime.fromisoformat(comment.created.replace('Z', '+00:00'))
+                    
+                    # Check if comment falls within date range
+                    include_comment = True
+                    
+                    if start_datetime and comment_date < start_datetime:
+                        include_comment = False
+                    
+                    if end_datetime and comment_date > end_datetime:
+                        include_comment = False
+                    
+                    if include_comment:
+                        filtered_comments.append(comment.to_simplified_dict())
+                        
+                except (ValueError, AttributeError):
+                    # If we can't parse the date, include the comment to be safe
+                    logger.warning(f"Could not parse comment date: {comment.created}")
+                    filtered_comments.append(comment.to_simplified_dict())
+        
+        result = {
+            "issue_key": issue_key,
+            "total_comments_in_issue": total_comments,
+            "date_range": {
+                "start_date": start_date,
+                "end_date": end_date
+            },
+            "filtered_count": len(filtered_comments),
+            "comments": filtered_comments
+        }
+        
+        return json.dumps(result, indent=2, ensure_ascii=False)
+    except Exception as e:
+        logger.error(f"Error getting comments by date range for issue {issue_key}: {str(e)}", exc_info=True)
+        raise ValueError(f"Failed to get comments by date range for issue {issue_key}: {str(e)}")
+
+
+@jira_mcp.tool(
+    tags={"jira", "read"},
+    annotations={"title": "Get Issue History", "readOnlyHint": True},
+)
+async def get_issue_history(
+    ctx: Context,
+    issue_key: Annotated[str, Field(description="Jira issue key (e.g., 'PROJ-123')")],
+    limit: Annotated[
+        int,
+        Field(
+            description="Maximum number of history entries to retrieve",
+            default=20,
+            ge=1,
+        ),
+    ] = 20,
+) -> str:
+    """Get change history for a specific Jira issue.
+
+    Args:
+        ctx: The FastMCP context.
+        issue_key: Jira issue key.
+        limit: Maximum number of history entries.
+
+    Returns:
+        JSON string representing the change history.
+    """
+    jira = await get_jira_fetcher(ctx)
+    
+    try:
+        # Get issue with changelog
+        issue = jira.get_issue(
+            issue_key=issue_key,
+            expand="changelog",
+            fields="summary,created"
+        )
+        
+        history = []
+        if hasattr(issue, 'changelogs') and issue.changelogs:
+            # Limit the changelogs to the requested number
+            limited_changelogs = issue.changelogs[:limit] if limit else issue.changelogs
+            history = [changelog.to_simplified_dict() for changelog in limited_changelogs]
+        
+        result = {
+            "issue_key": issue_key,
+            "summary": issue.summary if hasattr(issue, 'summary') else None,
+            "total_history_entries": len(history),
+            "history": history
+        }
+        
+        return json.dumps(result, indent=2, ensure_ascii=False)
+    except Exception as e:
+        logger.error(f"Error getting history for issue {issue_key}: {str(e)}", exc_info=True)
+        raise ValueError(f"Failed to get history for issue {issue_key}: {str(e)}")
 
 
 @jira_mcp.tool(
