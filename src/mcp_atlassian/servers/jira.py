@@ -2112,14 +2112,22 @@ async def get_issue_comments(
             default="asc",
         ),
     ] = "asc",
+    filter: Annotated[
+        str | None,
+        Field(
+            description="Optional filter string to search within comment body. Examples: 'CR' for code reviews, 'DR' for design reviews. Case-insensitive partial matching.",
+            default=None,
+        ),
+    ] = None,
 ) -> str:
-    """Get comments for a specific Jira issue with ordering options.
+    """Get comments for a specific Jira issue with ordering and filtering options.
 
     Args:
         ctx: The FastMCP context.
         issue_key: Jira issue key.
         limit: Maximum number of comments (0 for all).
         order: Comment ordering ('asc' for oldest first, 'desc' for newest first).
+        filter: Optional filter string to search within comment body.
 
     Returns:
         JSON string representing the comments.
@@ -2137,16 +2145,34 @@ async def get_issue_comments(
         
         comments = []
         if hasattr(issue, 'comments') and issue.comments:
-            comments = [comment.to_simplified_dict() for comment in issue.comments]
+            all_comments = [comment.to_simplified_dict() for comment in issue.comments]
+            
+            # Apply filter if provided
+            if filter:
+                filtered_comments = []
+                filter_lower = filter.lower()
+                for comment in all_comments:
+                    comment_body = comment.get('body', '').lower()
+                    if filter_lower in comment_body:
+                        filtered_comments.append(comment)
+                comments = filtered_comments
+            else:
+                comments = all_comments
             
             # Apply ordering - Jira returns comments in ascending order by default
             if order == "desc":
                 comments.reverse()
+            
+            # Apply limit after filtering and ordering
+            if limit > 0:
+                comments = comments[:limit]
         
         result = {
             "issue_key": issue_key,
             "total_comments": len(comments),
             "order": order,
+            "filter_applied": filter,
+            "limit_applied": limit if limit > 0 else None,
             "comments": comments
         }
         
@@ -2172,19 +2198,28 @@ async def get_latest_comments(
             le=10,
         ),
     ] = 2,
+    filter: Annotated[
+        str | None,
+        Field(
+            description="Optional filter string to search within comment body. Examples: 'CR' for code reviews, 'DR' for design reviews, 'BUG' for bug reports. Case-insensitive partial matching.",
+            default=None,
+        ),
+    ] = None,
 ) -> str:
-    """Get the latest N comments from a Jira issue for design review and context reduction.
+    """Get the latest N comments from a Jira issue with optional content filtering.
 
     This tool is specifically designed for reducing context bloat when reviewing
-    design and code review findings by fetching only the most recent comments.
+    design and code review findings by fetching only the most recent comments
+    that match specific criteria (e.g., 'CR-nnn' for code reviews, 'DR-nnn' for design reviews).
 
     Args:
         ctx: The FastMCP context.
         issue_key: Jira issue key.
         count: Number of latest comments to retrieve (1-10).
+        filter: Optional filter string to search within comment body.
 
     Returns:
-        JSON string representing the latest comments with full metadata.
+        JSON string representing the latest filtered comments with full metadata.
     """
     jira = await get_jira_fetcher(ctx)
     
@@ -2200,13 +2235,25 @@ async def get_latest_comments(
         if hasattr(issue, 'comments') and issue.comments:
             all_comments = [comment.to_simplified_dict() for comment in issue.comments]
         
+        # Apply filter if provided
+        if filter:
+            filtered_comments = []
+            filter_lower = filter.lower()
+            for comment in all_comments:
+                comment_body = comment.get('body', '').lower()
+                if filter_lower in comment_body:
+                    filtered_comments.append(comment)
+            all_comments = filtered_comments
+        
         # Get the latest N comments (reverse to get newest first, then take count)
         latest_comments = all_comments[-count:] if all_comments else []
         latest_comments.reverse()  # Show newest first
         
         result = {
             "issue_key": issue_key,
-            "total_comments_in_issue": len(all_comments),
+            "total_comments_in_issue": len(all_comments) if not filter else None,
+            "filter_applied": filter,
+            "total_filtered_comments": len(all_comments) if filter else None,
             "latest_count_requested": count,
             "latest_count_returned": len(latest_comments),
             "comments": latest_comments
@@ -2383,6 +2430,117 @@ async def get_comments_by_date_range(
     except Exception as e:
         logger.error(f"Error getting comments by date range for issue {issue_key}: {str(e)}", exc_info=True)
         raise ValueError(f"Failed to get comments by date range for issue {issue_key}: {str(e)}")
+
+
+@jira_mcp.tool(
+    tags={"jira", "read"},
+    annotations={"title": "Search Comments", "readOnlyHint": True},
+)
+async def search_comments(
+    ctx: Context,
+    issue_key: Annotated[str, Field(description="Jira issue key (e.g., 'PROJ-123')")],
+    search_term: Annotated[
+        str,
+        Field(
+            description="Search term to find in comment body. Examples: 'CR-' for code reviews, 'DR-' for design reviews, 'APPROVED', 'REJECTED'. Case-insensitive partial matching."
+        ),
+    ],
+    limit: Annotated[
+        int,
+        Field(
+            description="Maximum number of matching comments to retrieve (1-20)",
+            default=10,
+            ge=1,
+            le=20,
+        ),
+    ] = 10,
+    order: Annotated[
+        str,
+        Field(
+            description="Comment ordering: 'asc' for oldest first, 'desc' for newest first (default)",
+            default="desc",
+        ),
+    ] = "desc",
+) -> str:
+    """Search for comments containing specific terms in a Jira issue.
+
+    Perfect for finding specific types of reviews or feedback:
+    - Code reviews: search_term='CR-' or 'code review'
+    - Design reviews: search_term='DR-' or 'design review'  
+    - Approvals: search_term='APPROVED' or 'LGTM'
+    - Issues: search_term='BUG' or 'ERROR'
+
+    Args:
+        ctx: The FastMCP context.
+        issue_key: Jira issue key.
+        search_term: Term to search for in comment bodies.
+        limit: Maximum number of matching comments (1-20).
+        order: Comment ordering ('asc' for oldest first, 'desc' for newest first).
+
+    Returns:
+        JSON string representing matching comments with search metadata.
+    """
+    jira = await get_jira_fetcher(ctx)
+    
+    try:
+        # Get all comments
+        issue = jira.get_issue(
+            issue_key=issue_key,
+            fields="comment",
+            comment_limit=None
+        )
+        
+        matching_comments = []
+        total_comments = 0
+        
+        if hasattr(issue, 'comments') and issue.comments:
+            all_comments = [comment.to_simplified_dict() for comment in issue.comments]
+            total_comments = len(all_comments)
+            
+            # Search for matching comments
+            search_lower = search_term.lower()
+            for comment in all_comments:
+                comment_body = comment.get('body', '').lower()
+                if search_lower in comment_body:
+                    # Add match context for debugging
+                    comment_copy = comment.copy()
+                    # Highlight the first occurrence of the search term (case-insensitive)
+                    body = comment.get('body', '')
+                    match_index = body.lower().find(search_lower)
+                    if match_index >= 0:
+                        # Add context around the match
+                        start = max(0, match_index - 50)
+                        end = min(len(body), match_index + len(search_term) + 50)
+                        context = body[start:end]
+                        if start > 0:
+                            context = "..." + context
+                        if end < len(body):
+                            context = context + "..."
+                        comment_copy['match_context'] = context
+                    
+                    matching_comments.append(comment_copy)
+            
+            # Apply ordering
+            if order == "desc":
+                matching_comments.reverse()
+            
+            # Apply limit
+            matching_comments = matching_comments[:limit]
+        
+        result = {
+            "issue_key": issue_key,
+            "search_term": search_term,
+            "total_comments_in_issue": total_comments,
+            "total_matching_comments": len(matching_comments),
+            "order": order,
+            "limit_applied": limit,
+            "comments": matching_comments
+        }
+        
+        return json.dumps(result, indent=2, ensure_ascii=False)
+    except Exception as e:
+        logger.error(f"Error searching comments for issue {issue_key}: {str(e)}", exc_info=True)
+        raise ValueError(f"Failed to search comments for issue {issue_key}: {str(e)}")
 
 
 @jira_mcp.tool(
