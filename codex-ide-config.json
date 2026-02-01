@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "mcp-atlassian": {
+      "transport": {
+        "type": "http",
+        "url": "http://localhost:18888/mcp"
+      },
+      "name": "Atlassian MCP Server",
+      "description": "Integration with Jira and Confluence for project management and documentation",
+      "capabilities": ["tools", "resources"],
+      "enabled": true
+    }
+  },
+  "settings": {
+    "mcp": {
+      "enabled": true,
+      "autoConnect": true
+    }
+  }
+}

@@ -1,0 +1,39 @@
+version: '3.8'
+
+services:
+  mcp-atlassian:
+    build: .
+    image: mcp-atlassian-server:latest
+    container_name: mcp-atlassian-server
+    ports:
+      - "${MCP_PORT:-18888}:18888"
+    env_file:
+      - .env.local    # Primary - your local credentials
+      - .env          # Fallback - if .env.local doesn't exist
+    environment:
+      # MCP Server Configuration (hardcoded for HTTP transport)
+      MCP_TRANSPORT: "streamable-http"
+      MCP_STATELESS: "true"
+      MCP_HOST: "0.0.0.0"
+      MCP_PORT: "18888"
+      MCP_PATH: "/mcp"
+      
+      # Override logging if needed (default is WARNING)
+      MCP_VERBOSE: "${MCP_VERBOSE:-false}"
+      LOG_LEVEL: "${LOG_LEVEL:-WARNING}"
+    
+    healthcheck:
+      test: ["CMD", "sh", "-c", "wget --no-verbose --tries=1 --spider http://127.0.0.1:18888/mcp 2>&1 | grep -q '406'"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    
+    restart: unless-stopped
+    
+    networks:
+      - mcp-network
+
+networks:
+  mcp-network:
+    driver: bridge

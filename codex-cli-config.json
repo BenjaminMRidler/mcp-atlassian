@@ -1,0 +1,17 @@
+{
+  "mcp": {
+    "servers": {
+      "mcp-atlassian": {
+        "transport": {
+          "type": "http",
+          "url": "http://localhost:18888/mcp"
+        },
+        "description": "Atlassian MCP Server for Jira and Confluence integration",
+        "capabilities": {
+          "tools": true,
+          "resources": true
+        }
+      }
+    }
+  }
+}

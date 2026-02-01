@@ -49,10 +49,19 @@ ENV PATH="/app/.venv/bin:$PATH"
 # Disable Python output buffering for proper stdio communication
 ENV PYTHONUNBUFFERED=1
 
-# For minimal OAuth setup without environment variables, use:
-# docker run -e ATLASSIAN_OAUTH_ENABLE=true -p 8000:8000 your-image
-# Then provide authentication via headers:
-# Authorization: Bearer <your_oauth_token>
-# X-Atlassian-Cloud-Id: <your_cloud_id>
+# Default configuration for HTTP server mode
+ENV MCP_TRANSPORT=streamable-http
+ENV MCP_STATELESS=true
+ENV MCP_HOST=0.0.0.0
+ENV MCP_PORT=18888
+ENV MCP_PATH=/mcp
 
-ENTRYPOINT ["mcp-atlassian"]
+# Expose the HTTP port
+EXPOSE 18888
+
+# Health check - MCP endpoint should return 406 when accessed without proper headers (this means server is responding correctly)
+HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
+  CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:18888/mcp 2>&1 | grep -q "406" || exit 1
+
+# Start with HTTP server configuration by default
+ENTRYPOINT ["mcp-atlassian", "--transport", "streamable-http", "--stateless", "--host", "0.0.0.0", "--port", "18888"]
